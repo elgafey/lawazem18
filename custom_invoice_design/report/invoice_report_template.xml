@@ -29,6 +29,10 @@
     <template id="report_invoice_document">
         <t t-set="o"       t-value="o.with_context(lang=lang)"/>
         <t t-set="company" t-value="o.company_id"/>
+        <!-- Vendor bill / vendor credit note: the document is about the vendor,
+             so the ZATCA QR is dropped, the party card shows the seller and the
+             bank card may show the vendor's own bank account. -->
+        <t t-set="is_bill" t-value="o.move_type in ('in_invoice', 'in_refund')"/>
 
         <!-- ============ DOWN PAYMENT DETECTION (PRINTING ONLY) ============
              A final invoice that deducts down payments carries NEGATIVE down
@@ -74,6 +78,32 @@
         <t t-set="dp_total" t-value="dp_untaxed + dp_tax"/>
         <t t-set="has_dp" t-value="bool(dp_lines)"/>
 
+        <!-- ============ TOTAL QUANTITY SUMMARY (printing only) ============
+             Only storable (inventory-tracked) products are counted: the line
+             must carry a product, its type must be 'consu' and Track Inventory
+             must be on. Services, non-tracked consumables, combo products,
+             description-only lines, sections, notes and down payment lines are
+             all ignored.
+             The lambda uses only literals and its own argument - no outer
+             t-set is captured - so QWeb's no-closure rule is respected. -->
+        <t t-set="goods_lines" t-value="o.invoice_line_ids.filtered(
+            lambda l: l.display_type == 'product'
+            and l.product_id
+            and l.product_id.type == 'consu'
+            and 'is_storable' in l.product_id._fields
+            and l.product_id.is_storable) - dp_lines"/>
+        <t t-set="goods_uoms" t-value="goods_lines.mapped('product_uom_id')"/>
+        <!-- One "<qty> <uom>" chunk per unit of measure, joined with " + ".
+             sum() over mapped() works on the plain list it returns, so no
+             generator expression (and therefore no closure) is involved.
+             '{:,.6g}' keeps the Qty column's decimals/trailing zeros and only
+             adds a thousands separator for large quantities. -->
+        <t t-set="qty_txt" t-value="''"/>
+        <t t-foreach="goods_uoms" t-as="uom">
+            <t t-set="uom_qty" t-value="sum(goods_lines.filtered_domain([('product_uom_id', '=', uom.id)]).mapped('quantity'))"/>
+            <t t-set="qty_txt" t-value="(qty_txt + ' + ' if qty_txt else '') + '{:,.6g}'.format(uom_qty) + ' ' + (uom.name or '')"/>
+        </t>
+
         <!-- Discount: the same value is printed in both totals branches. -->
         <t t-set="disc" t-value="sum(
             (l.price_unit * l.quantity) * (l.discount or 0) / 100.0
@@ -104,42 +134,34 @@
         <t t-set="local_dp_total" t-value="company_cur.round(o.currency_id._convert(dp_total, company_cur, o.company_id, conv_date))"/>
         <t t-set="local_disc" t-value="company_cur.round(o.currency_id._convert(disc, company_cur, o.company_id, conv_date))"/>
 
-        <!-- ============ PAYMENTS RECONCILED WITH THIS INVOICE ============
-             A payment is printed only when it is really reconciled on this
-             invoice (account.move.reconciled_payment_ids): one row per
-             payment.
-               pmt_count : number of payments -> that many detail rows
-             No payment -> no detail row, so the layout never jumps. -->
-        <t t-set="inv_pmts"
-           t-value="(o.reconciled_payment_ids.sorted('date') if 'reconciled_payment_ids' in o._fields else o.env['account.payment'])"/>
-        <t t-set="pmt_count" t-value="len(inv_pmts)"/>
-
         <!-- ============ DYNAMIC FIT SCALE (with the rows) ============
              row_weight ≈ how many visual lines the invoice will take:
              +1 per section / note row, +1 extra for every ~40 characters of
-             the item name (the name column holds ~38 chars), +1 per payment
-             row.
+             the item name (the name column holds ~38 chars).
              font_pt follows row_weight CONTINUOUSLY (not in steps):
-                few rows   -> 10.6pt (bigger, airier text)
-                 average    -> ~10.4pt
-                many rows  -> shrinks only down to a readable floor of 9.7pt
+                short invoice -> up to 12.5pt, so the WHOLE document scales up
+                 average        -> shrinks gradually
+                many rows      -> down to a readable floor of 9.7pt
              Below the floor the invoice continues on the next page (rows
              never split and the table header repeats) instead of shrinking
              further, so a long invoice stays readable.
              Every font size in the stylesheet is relative (em) to this base,
-             so the whole document scales together. fit-a/fit-b/fit-c/fit-d
-             only tighten the spacing for long invoices.
-              Knobs: 10.6 (start size), 9.7 (readable floor), 0.032 (how fast
-             the size drops with the row count). -->
+             so the whole document scales together. fit-a..fit-d are picked
+             from line_count, i.e. the printed product lines only:
+              1-4 -> fit-a, 5-8 -> fit-b, 9-12 -> fit-c, more than 12 -> fit-d.
+             Knobs: 12.5 (max size), 9.7 (readable floor), 3 (row_weight at which the size starts to drop), 0.12 (drop per extra row). -->
         <t t-set="row_weight" t-value="sum(
             1 + len(((l.product_id.name if l.product_id else l.name) or '')[:120]) // 40
             if l.display_type == 'product' else 1
-            for l in o.invoice_line_ids) + pmt_count"/>
-        <t t-set="font_pt" t-value="max(9.7, 10.6 - max(0, row_weight - 8) * 0.032)"/>
+            for l in o.invoice_line_ids)"/>
+        <!-- Product lines really printed: regular_lines already excludes the
+             down payment lines, the sections and the notes. -->
+        <t t-set="line_count" t-value="len(regular_lines)"/>
+        <t t-set="font_pt" t-value="min(12.5, max(9.7, 12.5 - max(0, row_weight - 3) * 0.12))"/>
         <t t-set="fit_class"
-           t-value="'fit-a' if row_weight &lt;= 10 else ('fit-b' if row_weight &lt;= 17 else ('fit-c' if row_weight &lt;= 25 else 'fit-d'))"/>
+           t-value="'fit-a' if line_count &lt;= 4 else ('fit-b' if line_count &lt;= 8 else ('fit-c' if line_count &lt;= 12 else 'fit-d'))"/>
 
-        <div t-att-class="'article invoice-container ' + fit_class + (' has-dp' if has_dp else '') + (' has-local' if show_local else '')"
+        <div t-att-class="'article invoice-container ' + fit_class + (' has-dp' if has_dp else '') + (' has-local' if show_local else '') + (' has-bill' if is_bill else '')"
              t-attf-style="font-size: {{ '%.2f' % font_pt }}pt"
              t-att-data-oe-model="o._name"
              t-att-data-oe-id="o.id">
@@ -155,7 +177,16 @@
                     </td>
 
                     <td class="hdr-company">
-                        <div class="co-name" dir="auto"><t t-out="company.name if company else ''"/></div>
+                        <!-- One combined "EN / AR" company name is split at
+                             " / " so each language gets its own isolated line
+                             and the bidi runs can never mix. -->
+                        <t t-set="co_parts" t-value="(company.name if company else '').split(' / ')"/>
+                        <t t-set="co_name_en" t-value="co_parts[0]"/>
+                        <t t-set="co_name_ar" t-value="' / '.join(co_parts[1:]) if len(co_parts) &gt; 1 else ''"/>
+                        <div class="co-name">
+                            <div class="co-name-en" dir="ltr"><t t-out="co_name_en"/></div>
+                            <div class="co-name-ar" dir="rtl" t-if="co_name_ar"><t t-out="co_name_ar"/></div>
+                        </div>
                         <div class="co-meta">
                             VAT No. / <span class="ar" dir="rtl">الرقم الضريبي</span>:
                             <b><t t-out="(company and company.vat) or '-'"/></b>
@@ -178,8 +209,9 @@
                     <tr>
                         <td class="title-band-main">
                             <div class="inv-title">
-                                <t t-if="o.move_type == 'out_refund'">CREDIT NOTE / <span class="ar" dir="rtl">إشعار دائن</span></t>
-                                <t t-elif="o.move_type == 'in_refund'">DEBIT NOTE / <span class="ar" dir="rtl">إشعار مدين</span></t>
+                                <t t-if="is_bill and o.move_type == 'in_refund'">VENDOR CREDIT NOTE / <span class="ar" dir="rtl">إشعار دائن مورد</span></t>
+                                <t t-elif="is_bill">VENDOR BILL / <span class="ar" dir="rtl">فاتورة مورد</span></t>
+                                <t t-elif="o.move_type == 'out_refund'">CREDIT NOTE / <span class="ar" dir="rtl">إشعار دائن</span></t>
                                 <t t-elif="not buyer_vat">SIMPLIFIED TAX INVOICE / <span class="ar" dir="rtl">فاتورة ضريبية مبسطة</span></t>
                                 <t t-else="">TAX INVOICE / <span class="ar" dir="rtl">فاتورة ضريبية</span></t>
                             </div>
@@ -187,10 +219,10 @@
                         <td class="title-band-meta">
                             <table class="chips">
                                 <tr>
-                                    <td><span class="chip">Invoice No. <t t-out="o.name or '/'"/></span></td>
+                                    <td><span class="chip"><t t-if="is_bill and o.move_type == 'in_refund'">Credit Note No. </t><t t-elif="is_bill">Bill No. </t><t t-else="">Invoice No. </t><t t-out="o.name or '/'"/></span></td>
                                 </tr>
                                 <tr>
-                                    <td><span class="chip">Date <t t-out="o.invoice_date or ''"/></span></td>
+                                    <td><span class="chip"><t t-if="is_bill and o.move_type == 'in_invoice'">Bill Date </t><t t-else="">Date </t><t t-out="o.invoice_date or ''"/></span></td>
                                 </tr>
                             </table>
                         </td>
@@ -204,7 +236,10 @@
                     <!-- Buyer Details -->
                     <td class="col-card">
                         <div class="info-card">
-                            <div class="card-title">Buyer Details / <span class="ar" dir="rtl">بيانات المشتري</span></div>
+                            <div class="card-title">
+                                <t t-if="is_bill">Seller Details / <span class="ar" dir="rtl">بيانات البائع</span></t>
+                                <t t-else="">Buyer Details / <span class="ar" dir="rtl">بيانات المشتري</span></t>
+                            </div>
                             <table class="tbl-detail">
                                 <tr>
                                     <td class="lbl-en">Customer Name</td>
@@ -215,6 +250,13 @@
                                     <td class="lbl-en">VAT No.</td>
                                     <td class="val"><t t-out="(o.partner_id and o.partner_id.vat) or ''"/></td>
                                     <td class="lbl-ar" dir="rtl">الرقم الضريبي</td>
+                                </tr>
+                                <!-- Vendor bills also carry the seller's commercial
+                                     registration; it is not printed on invoices. -->
+                                <tr t-if="is_bill">
+                                    <td class="lbl-en">CR No.</td>
+                                    <td class="val"><t t-out="(o.partner_id.company_registry if o.partner_id and 'company_registry' in o.partner_id._fields else '') or '-'"/></td>
+                                    <td class="lbl-ar" dir="rtl">رقم السجل التجاري</td>
                                 </tr>
                                 <tr>
                                     <td class="lbl-en">Address</td>
@@ -233,17 +275,48 @@
 
                     <!-- Invoice Details -->
                     <td class="col-card">
-                        <div class="info-card">
-                            <div class="card-title">Invoice Details / <span class="ar" dir="rtl">تفاصيل الفاتورة</span></div>
-                            <!-- Source Document comes from the sales order(s) linked to this
-                                 invoice (sale.order.origin), NOT from the invoice's own
-                                 origin. sale_line_ids exists only when the sale module is
-                                 installed; the guard keeps the report renderable without it. -->
-                            <t t-set="so_orders"
-                               t-value="o.invoice_line_ids.sale_line_ids.order_id if 'sale_line_ids' in o.invoice_line_ids._fields else False"/>
-                            <t t-set="source_doc"
-                               t-value="' / '.join([x for x in so_orders.mapped('origin') if x]) if so_orders else ''"/>
+                        <div class="info-card details-card">
+                            <div class="card-title">
+                                <t t-if="is_bill and o.move_type == 'in_refund'">Credit Note Details / <span class="ar" dir="rtl" style="unicode-bidi: embed;">تفاصيل الإشعار</span></t>
+                                <t t-elif="is_bill">Bill Details / <span class="ar" dir="rtl" style="unicode-bidi: embed;">تفاصيل فاتورة المورد</span></t>
+                                <t t-else="">Invoice Details / <span class="ar" dir="rtl" style="unicode-bidi: embed;">تفاصيل الفاتورة</span></t>
+                            </div>
+                            <!-- Source Document = the linked SO/PO number(s)
+                                 (o.invoice_origin); the whole row disappears
+                                 when there is none. Reference is built from the
+                                 invoice screen's "Customer Reference" and the
+                                 optional "Incoterm Location". -->
+                            <t t-set="ref_txt" t-value="o.ref or ''"/>
+                            <t t-set="loc_txt" t-value="o.incoterm_location if 'incoterm_location' in o._fields and o.incoterm_location else ''"/>
+                            <t t-set="ref_line" t-value="(ref_txt + ' * ( ' + loc_txt + ' )') if (ref_txt and loc_txt) else (ref_txt or ('( ' + loc_txt + ' )' if loc_txt else ''))"/>
                             <table class="tbl-detail">
+                                    <!-- Document number and document date: one row per
+                                         document type, same bilingual style as the rows
+                                         below. Both Arabic halves of row 1 collapse to
+                                         "رقم الفاتورة" for invoices and bills; only the
+                                         credit note wording differs. -->
+                                    <tr>
+                                        <td class="lbl-en">
+                                            <t t-if="o.move_type in ('out_refund', 'in_refund')">Credit Note No. /</t>
+                                            <t t-elif="is_bill">Bill No. /</t>
+                                            <t t-else="">Invoice No. /</t>
+                                        </td>
+                                        <td class="val"><t t-out="o.name"/></td>
+                                        <td class="lbl-ar">
+                                            <span dir="rtl" style="unicode-bidi: embed;"><t t-if="o.move_type in ('out_refund', 'in_refund')">رقم الإشعار</t><t t-elif="is_bill">رقم الفاتورة</t><t t-else="">رقم الفاتورة</t></span>
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td class="lbl-en">
+                                            <t t-if="o.move_type in ('out_refund', 'in_refund')">Date /</t>
+                                            <t t-elif="is_bill">Bill Date /</t>
+                                            <t t-else="">Invoice Date /</t>
+                                        </td>
+                                        <td class="val"><t t-out="o.invoice_date or '-'"/></td>
+                                        <td class="lbl-ar">
+                                            <span dir="rtl" style="unicode-bidi: embed;"><t t-if="o.move_type in ('out_refund', 'in_refund')">التاريخ</t><t t-elif="is_bill">تاريخ الفاتورة</t><t t-else="">تاريخ الفاتورة</t></span>
+                                        </td>
+                                    </tr>
                                     <tr>
                                         <td class="lbl-en">Due Date</td>
                                         <td class="val"><t t-out="o.invoice_date_due or '-'"/></td>
@@ -254,22 +327,41 @@
                                         <td class="val"><t t-out="o.invoice_payment_term_id and o.invoice_payment_term_id.name or '-'"/></td>
                                         <td class="lbl-ar" dir="rtl">شروط الدفع</td>
                                     </tr>
-                                    <tr>
-                                        <td class="lbl-en">Source Document</td>
-                                        <td class="val"><t t-out="source_doc or '-'"/></td>
-                                        <td class="lbl-ar" dir="rtl">المستند المصدر</td>
+                                    <tr t-if="o.invoice_origin">
+                                        <td class="lbl-en">Source Document /</td>
+                                        <td class="val"><t t-out="o.invoice_origin"/></td>
+                                        <td class="lbl-ar"><span dir="rtl" style="unicode-bidi: embed;">المستند المصدر</span></td>
                                     </tr>
-                                    <tr>
+                                    <tr t-if="ref_line and o.move_type in ('out_invoice', 'out_refund')">
+                                        <td class="lbl-en">Reference /</td>
+                                        <td class="val"><t t-out="ref_line"/></td>
+                                        <td class="lbl-ar"><span dir="rtl" style="unicode-bidi: embed;">المرجع</span></td>
+                                    </tr>
+                                    <!-- Vendor bills carry the seller's own reference
+                                         and have no salesman. -->
+                                    <tr t-if="is_bill">
+                                        <td class="lbl-en">Vendor Ref.</td>
+                                        <td class="val"><t t-out="o.ref or '-'"/></td>
+                                        <td class="lbl-ar" dir="rtl">مرجع المورد</td>
+                                    </tr>
+                                    <tr t-if="not is_bill">
                                         <td class="lbl-en">Salesman</td>
                                         <td class="val"><t t-out="o.invoice_user_id and o.invoice_user_id.name or ''"/></td>
                                         <td class="lbl-ar" dir="rtl">مندوب المبيعات</td>
                                     </tr>
                                     <tr>
                                         <!-- Company tax number (was: Currency, which is already
-                                             in every column header and in the totals) -->
-                                        <td class="lbl-en">Company VAT No.</td>
+                                             in every column header and in the totals). On a bill
+                                             the same number belongs to the buyer (us). -->
+                                        <td class="lbl-en">
+                                            <t t-if="is_bill">Buyer VAT No.</t>
+                                            <t t-else="">Company VAT No.</t>
+                                        </td>
                                         <td class="val"><t t-out="(company and company.vat) or '-'"/></td>
-                                        <td class="lbl-ar" dir="rtl">الرقم الضريبي للشركة</td>
+                                        <td class="lbl-ar" dir="rtl">
+                                            <t t-if="is_bill">الرقم الضريبي للمشتري</t>
+                                            <t t-else="">الرقم الضريبي للشركة</t>
+                                        </td>
                                     </tr>
                                 </table>
                         </div>
@@ -286,8 +378,8 @@
                             <span class="th-ar">م</span>
                         </th>
                         <th class="c-code">
-                            <span class="th-en">Item Code / Barcode</span>
-                            <span class="th-ar">رمز الصنف / الباركود</span>
+                            <span class="th-en">ITEM CODE</span>
+                            <span class="th-ar">رمز الصنف</span>
                         </th>
                         <th class="c-desc">
                             <span class="th-en">Item Name</span>
@@ -375,13 +467,28 @@
                 </tbody>
             </table>
 
+            <!-- =================== TOTAL QUANTITY ===================
+                 Compact summary glued to the end of the lines table; rendered
+                 only when there is a storable product line to count. -->
+            <table class="tbl-qty-sum" t-if="goods_lines">
+                <tr>
+                    <td class="qty-sum-lbl">
+                        Total Quantity / <span dir="rtl" style="unicode-bidi: embed;">إجمالي الكمية</span>
+                    </td>
+                    <td class="qty-sum-val"><t t-out="qty_txt"/></td>
+                </tr>
+            </table>
+
             <!-- =================== BOTTOM: ZATCA QR | TOTALS =================== -->
             <!-- Both columns are table cells of the same row, so they always end
-                 up the same height: no empty gap next to the taller one. -->
+                 up the same height: no empty gap next to the taller one.
+                 Vendor bills carry no ZATCA QR: both cells are skipped and the
+                 totals card takes the full width (see .has-bill in the SCSS),
+                 so nothing is evaluated for the QR either. -->
             <table class="tbl-bottom">
                 <tr>
-                    <!-- Left: ZATCA QR card -->
-                    <td class="qr-card">
+                    <!-- Left: ZATCA QR card (customer documents only) -->
+                    <td class="qr-card" t-if="not is_bill">
                         <div class="qr-cap">ZATCA QR</div>
                         <t t-set="qr_val" t-value="False"/>
                         <!-- Odoo 18: ZATCA Phase 1 QR lives in l10n_sa_qr_code_str (base64 TLV).
@@ -409,7 +516,7 @@
                         </t>
                     </td>
 
-                    <td class="col-gap"></td>
+                    <td class="col-gap" t-if="not is_bill"></td>
 
                     <!-- Right: totals card -->
                     <td class="totals-card">
@@ -593,42 +700,26 @@
                                         </td>
                                     </tr>
                                 </t>
-                                <!-- Payments reconciled on this invoice: one row each,
-                                     right under Total Amount. -->
-                                <t t-set="pmt_no" t-value="0"/>
-                                <t t-foreach="inv_pmts" t-as="pmt">
-                                    <t t-set="pmt_no" t-value="pmt_no + 1"/>
-                                    <tr class="row-payment">
-                                        <td class="tot-lbl">
-                                            Payment <t t-out="pmt_no"/>
-                                            <t t-if="pmt.journal_id"> — <t t-out="pmt.journal_id.name"/></t>
-                                            / <span class="ar" dir="rtl">الدفعة <t t-out="pmt_no"/></span>
-                                        </td>
-                                        <!-- keeps the column count valid; no local value requested here -->
-                                        <td class="tot-local" t-if="show_local"></td>
-                                        <td class="tot-val">
-                                            <t t-out="pmt.amount or 0.0" t-options='{"widget": "monetary", "display_currency": o.currency_id}'/>
-                                            <!-- only when the payment is not in the invoice currency -->
-                                            <t t-if="pmt.currency_id and o.currency_id and pmt.currency_id != o.currency_id">
-                                                <t t-out="pmt.currency_id.name"/>
-                                            </t>
-                                        </td>
-                                    </tr>
-                                </t>
-                                <!-- Paid Amount row removed on purpose. -->
                             </table>
                     </td>
                 </tr>
             </table>
 
-            <!-- =================== FOOTER: BANK DETAILS + POLICY =================== -->
-            <!-- Bank Details, full width: two label/value pairs per row. -->
-            <table class="tbl-footer">
+            <!-- =================== FOOTER: BANK DETAILS =================== -->
+            <!-- Bank Details, full width: two label/value pairs per row.
+                 On a vendor bill our own company bank is irrelevant, so the card
+                 is dropped entirely unless the bill carries the vendor's own
+                 bank account (o.partner_bank_id), which is then printed under a
+                 "Vendor Bank" title. -->
+            <table class="tbl-footer" t-if="not is_bill or o.partner_bank_id">
                 <tr>
                     <td class="col-full">
                         <div class="info-card">
-                            <div class="card-title">Bank Details / <span class="ar" dir="rtl">تفاصيل الحساب</span></div>
-                            <t t-set="bank" t-value="company and (company.bank_ids or company.partner_id.bank_ids)[:1] or False"/>
+                            <div class="card-title">
+                                <t t-if="is_bill">Vendor Bank / <span class="ar" dir="rtl">حساب المورد</span></t>
+                                <t t-else="">Bank Details / <span class="ar" dir="rtl">تفاصيل الحساب</span></t>
+                            </div>
+                            <t t-set="bank" t-value="o.partner_bank_id if is_bill else (company and (company.bank_ids or company.partner_id.bank_ids)[:1] or False)"/>
                             <table class="tbl-kv tbl-kv-wide">
                                 <tr>
                                     <td class="i-lbl">Bank Name:</td>
@@ -636,7 +727,7 @@
                                         <!-- Odoo 18: bank details are read from res.partner.bank
                                              (acc_number / acc_holder_name and the related bank_name / bank_bic). -->
                                         <t t-set="bank_name" t-value="bank and ((bank.bank_name if 'bank_name' in bank._fields else False) or (bank.bank_id.name if 'bank_id' in bank._fields and bank.bank_id else False)) or False"/>
-                                        <t t-out="bank_name or 'Al Rajhi Bank'"/>
+                                        <t t-out="bank_name or ('-' if is_bill else 'Al Rajhi Bank')"/>
                                     </td>
                                     <td class="i-lbl">Account Name:</td>
                                     <td class="i-val">
@@ -647,15 +738,11 @@
                                             <t t-out="bank.holder_name"/>
                                         </t>
                                         <t t-else="">
-                                            <t t-out="company.name if company else ''"/>
+                                            <t t-out="o.partner_id.name if is_bill else (company.name if company else '')"/>
                                         </t>
                                     </td>
                                 </tr>
                                 <tr>
-                                    <td class="i-lbl" dir="rtl">اسم البنك:</td>
-                                    <td class="i-val" dir="rtl">
-                                        <t t-out="bank_name or 'مصرف الراجحي'"/>
-                                    </td>
                                     <td class="i-lbl">Swift:</td>
                                     <td class="i-val">
                                         <t t-if="bank and 'bank_bic' in bank._fields and bank.bank_bic">
@@ -664,22 +751,18 @@
                                         <t t-elif="bank and 'bank_id' in bank._fields and bank.bank_id and bank.bank_id.bic">
                                             <t t-out="bank.bank_id.bic"/>
                                         </t>
-                                        <t t-else="">RJHBSI</t>
+                                        <t t-else=""><t t-out="'-' if is_bill else 'RJHBSI'"/></t>
                                     </td>
-                                </tr>
-                                <tr>
                                     <td class="i-lbl">IBAN:</td>
-                                    <td class="i-val mono" colspan="3">
-                                        <t t-if="bank and 'acc_number' in bank._fields and bank.acc_number">
-                                            <t t-out="bank.acc_number"/>
-                                        </t>
-                                        <t t-elif="bank and 'iban' in bank._fields and bank.iban">
-                                            <t t-out="bank.iban"/>
-                                        </t>
-                                        <t t-elif="bank and 'account_number' in bank._fields and bank.account_number">
-                                            <t t-out="bank.account_number"/>
-                                        </t>
-                                        <t t-else="">SA08 8000 0123 4567 8901 2345</t>
+                                    <td class="i-val mono">
+                                        <!-- Printed on one line, without spaces and upper
+                                             case. Odoo 18 already provides the ready-made
+                                             sanitized_account_number; otherwise the raw
+                                             account number is cleaned here. The same `bank`
+                                             record is used for bills (o.partner_bank_id). -->
+                                        <t t-set="iban_raw" t-value="(bank.account_number if (bank and 'account_number' in bank._fields and bank.account_number) else (bank.acc_number if (bank and 'acc_number' in bank._fields and bank.acc_number) else (bank.iban if (bank and 'iban' in bank._fields and bank.iban) else '')))"/>
+                                        <t t-set="iban_txt" t-value="(bank.sanitized_account_number if (bank and 'sanitized_account_number' in bank._fields and bank.sanitized_account_number) else iban_raw.replace(' ', '').upper())"/>
+                                        <t t-out="iban_txt or ('-' if is_bill else 'SA0880000123456789012345')"/>
                                     </td>
                                 </tr>
                             </table>
@@ -688,31 +771,33 @@
                 </tr>
             </table>
 
-            <!-- Return &amp; Exchange Policy -->
-            <div class="info-card footer-card policy-card">
-                <div class="card-title">Return &amp; Exchange Policy / <span class="ar" dir="rtl">سياسة الاسترجاع والاستبدال</span></div>
-                <ul class="policy-list">
-                    <li>
-                        <div class="policy-en"><span class="policy-dot">•</span> Customers may return or exchange any item within 7 days of purchase for a full refund or exchange, provided the item is unused and in its original condition.</div>
-                        <div class="policy-ar" dir="rtl">يمكن للعميل إرجاع أو استبدال أي منتج خلال 7 أيام من تاريخ الشراء مع استرداد كامل المبلغ أو الاستبدال، بشرط أن يكون المنتج غير مستخدم وفي حالته الأصلية.</div>
-                    </li>
-                    <li>
-                        <div class="policy-en"><span class="policy-dot">•</span> From day 8 up to 14 days after purchase, exchange only is accepted. No refunds will be issued during this period.</div>
-                        <div class="policy-ar" dir="rtl">من اليوم الثامن وحتى 14 يوماً من تاريخ الشراء، يُقبل الاستبدال فقط ولا يتم استرداد المبلغ خلال هذه الفترة.</div>
-                    </li>
-                    <li>
-                        <div class="policy-en"><span class="policy-dot">•</span> No returns or exchanges will be accepted after 14 days from the date of purchase.</div>
-                        <div class="policy-ar" dir="rtl">لا يُقبل أي إرجاع أو استبدال بعد مرور 14 يوماً من تاريخ الشراء.</div>
-                    </li>
-                </ul>
+            <!-- =================== RETURN & EXCHANGE POLICY ===================
+                 Customer documents only (out_invoice / out_refund); vendor
+                 bills never show it. -->
+            <div class="info-card policy-card" t-if="o.move_type in ('out_invoice', 'out_refund')">
+                <div class="card-title">Return &amp; Exchange Policy / <span dir="rtl" style="unicode-bidi: embed;">سياسة الاسترجاع والاستبدال</span></div>
+                <div class="policy-item">
+                    <div class="policy-en">• Customers may return or exchange any item within 7 days of purchase for a full refund or exchange, provided the item is unused and in its original condition.</div>
+                    <div class="policy-ar" dir="rtl">يمكن للعميل إرجاع أو استبدال أي منتج خلال 7 أيام من تاريخ الشراء مع استرداد كامل المبلغ أو الاستبدال، بشرط أن يكون المنتج غير مستخدم وفي حالته الأصلية.</div>
+                </div>
+                <div class="policy-item">
+                    <div class="policy-en">• From day 8 up to 14 days after purchase, exchange only is accepted. No refunds will be issued during this period.</div>
+                    <div class="policy-ar" dir="rtl">من اليوم الثامن وحتى 14 يوماً من تاريخ الشراء، يُقبل الاستبدال فقط ولا يتم استرداد المبلغ خلال هذه الفترة.</div>
+                </div>
+                <div class="policy-item">
+                    <div class="policy-en">• No returns or exchanges will be accepted after 14 days from the date of purchase.</div>
+                    <div class="policy-ar" dir="rtl">لا يُقبل أي إرجاع أو استبدال بعد مرور 14 يوماً من تاريخ الشراء.</div>
+                </div>
             </div>
 
         </div>
 
         <!-- =================== PAGE FOOTER ===================
-             Extracted by ir.actions.report._prepare_html() (class="footer")
-             and repeated on every page with the page counter substituted by
-             the minimal_layout script (class="page" / class="topage"). -->
+             Extracted by ir.actions.report._prepare_html() (class="footer"),
+             rendered through web.minimal_layout (which carries <base href> and
+             web.report_assets_common) and repeated on every page by
+             wkhtmltopdf, with the page counter substituted by the
+             minimal_layout script (class="page" / class="topage"). -->
         <div class="footer inv-footer">
             <t t-out="company.name if company else ''"/>
             &#160;&#160;·&#160;&#160;Page <span class="page"/> / <span class="topage"/>

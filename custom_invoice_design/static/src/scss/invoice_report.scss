@@ -15,14 +15,15 @@
 // ============================================================================
 
 // ---- brand palette (defined once) -----------------------------------------
-$primary:  #0b4a54;   // dark teal  — header line, table head, grand total
-$accent:   #14808f;   // teal       — section titles, accents
-$tint:     #eef6f7;   // light tint — card backgrounds
-$text:     #1f2933;   // main text
-$muted:    #6b7785;   // labels
+$primary:  #0b4a54;   // dark teal — title band, table header, final total fill
+$accent:   #14808f;   // teal accent — section titles, bars, rules
+$tint:     #eef6f7;   // cards background
 $hairline: #d9e2e6;   // 1px separators
 $zebra:    #f6fafb;   // even rows
+$text:     #1f2933;   // main text
+$muted:    #6b7785;   // labels
 $danger:   #b3261e;   // discount value
+$logo-green: #057d4d;   // company block in the page header (logo green)
 $radius:   6px;
 
 // ---- typography (no font files ship with the module, so these are only
@@ -32,6 +33,9 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
 
 @page {
     size: A4 portrait;
+    // The bottom margin reserves the room for the real page footer
+    // (company name + page counter); it must stay in sync
+    // with report.paperformat.margin_bottom in report/invoice_report.xml.
     margin: 6mm 6mm 14mm 6mm;
 }
 
@@ -50,15 +54,20 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
     [dir="rtl"] { font-family: $font-ar; }
 
     // ---------------------------------------------------------------- header
+    // Double rule under the company header: a 3px brand line straight under the
+    // cells, then a 2px teal hairline. `separate` (spacing 0) is what lets
+    // the two borders stack instead of collapsing into one.
     .tbl-header {
         width: 100%;
-        border-collapse: collapse;
-        margin-bottom: 8px;
+        border-collapse: separate;
+        border-spacing: 0;
+        margin-bottom: 5px;
         border-bottom: 2px solid $primary;
     }
     .tbl-header td {
         vertical-align: middle;
-        padding: 0 0 8px 0;
+        padding: 0 0 5px 0;
+        border-bottom: 3px solid $primary;
     }
     .hdr-logo { width: 24%; text-align: left; }
     .hdr-company { width: 76%; text-align: right; }
@@ -67,40 +76,67 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         max-width: 170px;
         object-fit: contain;
     }
+    // Company block in the header uses the logo green: name, labels and the
+    // address at normal weight, the values in bold green.
     .co-name {
-        font-size: 1.5em;
+        font-size: 1.35em;
         font-weight: 800;
-        color: $primary;
+        color: $logo-green;
         line-height: 1.15;
         letter-spacing: .2px;
     }
+    // English and Arabic names on two isolated lines: the bidi run of one
+    // language can never be reordered into the other, and the trailing period
+    // of "... CO." stays attached at the end of its own line. Wrapping only
+    // happens at spaces, so a long name breaks between words, never mid-token.
+    .co-name-en,
+    .co-name-ar {
+        display: block;
+        unicode-bidi: isolate;
+        white-space: normal;
+    }
+    .co-name-en { direction: ltr; text-align: right; }
+    .co-name-ar {
+        direction: rtl;
+        text-align: right;
+        font-size: .9em;   // ~90% of the English size
+    }
     .co-meta {
-        font-size: .76em;
-        color: $muted;
+        font-size: .8em;
+        color: $logo-green;
         margin-top: 2px;
         line-height: 1.4;
     }
-    .co-meta b { color: $text; font-weight: 700; }
+    .co-meta b { color: $logo-green; font-weight: 700; }
     .co-meta .ar { font-family: $font-ar; }
     .co-meta-sep { color: $hairline; padding: 0 5px; }
 
     // ------------------------------------------------------------ title band
+    // Borderless 2-column table: title on the left, two stacked pill chips on
+    // the right. No cell borders and no vertical divider — only the brand bar
+    // on the left edge and the double rule at the bottom.
     .title-band {
         background: $primary;
+        border-left: 4px solid $primary;
+        border-bottom: 4px double $accent;
         border-radius: $radius;
-        padding: 7px 12px;
-        margin: 0 0 8px 0;
+        padding: 6px 12px;
+        margin: 0 0 5px 0;
+        -webkit-print-color-adjust: exact;
     }
     .title-band-tbl {
         width: 100%;
         border-collapse: collapse;
+        border: none;
     }
     .title-band-tbl td {
         padding: 0;
         vertical-align: middle;
+        border: none;
     }
     .title-band-main { text-align: left; }
-    .title-band-meta { width: 33%; text-align: right; }
+    // sized for the 5.2cm chips, so the title keeps the whole left side
+    .title-band-meta { width: 5.4cm; text-align: right; }
     .inv-title {
         color: #fff;
         font-size: 1.32em;
@@ -115,22 +151,30 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
     }
     .chips {
         border-collapse: collapse;
+        border: none;
         margin-left: auto;
     }
+    // One shared column, so both stacked pills always come out the same width.
     .chips td {
-        padding: 1px 0;
+        width: 5.2cm;
+        padding: 2px 0;   // small gap between the two pills
         text-align: right;
+        border: none;
     }
+    // White pills with dark teal text on the title band (small area only).
     .chip {
-        display: inline-block;
+        display: block;
+        box-sizing: border-box;
         background: #fff;
         color: $primary;
-        border-radius: 10px;
-        padding: 1px 8px;
-        font-size: .66em;
+        border-radius: 12px;
+        padding: 2px 8px;
+        font-size: .8em;
         font-weight: 700;
         letter-spacing: .3px;
+        text-align: center;
         white-space: nowrap;
+        -webkit-print-color-adjust: exact;
     }
 
     // ----------------------------------------------------------------- cards
@@ -138,7 +182,7 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
     .tbl-footer {
         width: 100%;
         border-collapse: collapse;
-        margin-bottom: 8px;
+        margin-bottom: 5px;
         page-break-inside: avoid;
     }
     .tbl-cards > tbody > tr > td,
@@ -149,20 +193,38 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
     .col-card { width: 49%; }
     .col-gap { width: 2%; }
 
+    // Cards: light tint, a 4px teal bar on the left edge, hairline on the
+    // other three sides, 6px radius.
     .info-card {
         background: $tint;
+        border-left: 4px solid $accent;
+        border-top: 1px solid $hairline;
+        border-right: 1px solid $hairline;
+        border-bottom: 1px solid $hairline;
         border-radius: $radius;
-        padding: 5px 9px;
+        padding: 3px 8px;
+        -webkit-print-color-adjust: exact;
     }
     .card-title {
-        font-size: .7em;
+        font-size: .75em;
         font-weight: 800;
         letter-spacing: 1.1px;
         text-transform: uppercase;
         color: $accent;
-        padding-bottom: 4px;
+        padding-bottom: 3px;
         border-bottom: 1px solid $hairline;
-        margin-bottom: 2px;
+        margin-bottom: 1px;
+    }
+    // small filled teal square in front of every section title
+    .card-title::before {
+        content: "";
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        background: $accent;
+        margin-right: 5px;
+        vertical-align: middle;
+        -webkit-print-color-adjust: exact;
     }
     .card-title .ar {
         font-family: $font-ar;
@@ -178,7 +240,7 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         line-height: 1.2;
     }
     .tbl-detail td {
-        padding: 2.5px 2px;
+        padding: 1.5px 2px;
         vertical-align: top;
         border-top: 1px solid $hairline;
     }
@@ -208,7 +270,7 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
     .tbl-lines {
         width: 100%;
         border-collapse: collapse;
-        margin-bottom: 8px;
+        margin-bottom: 6px;
         font-size: 1.02em;
     }
     .tbl-lines thead {
@@ -219,44 +281,53 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
     .tbl-lines thead th {
         background: $primary;
         color: #fff;
-        padding: 5px 5px;
+        padding: 4px 5px;
         text-align: center;
-        font-size: .78em;
+        font-size: .8em;
         font-weight: 700;
         letter-spacing: .3px;
         vertical-align: middle;
-        border: none;
+        border-top: none;
+        border-bottom: 3px solid $primary;
+        border-left: none;
+        border-right: none;
+        -webkit-print-color-adjust: exact;
     }
     .tbl-lines thead th .th-en {
         display: block;
         line-height: 1.15;
         text-transform: uppercase;
+        color: #fff;
     }
     .tbl-lines thead th .th-ar {
         display: block;
-        font-size: .92em;
+        color: #fff;
         direction: rtl;
         margin-top: 1px;
         font-family: $font-ar;
-        opacity: .93;
     }
     .tbl-lines tbody td {
-        padding: 4px 5px;
+        padding: 2px 5px;
         border: none;
         border-bottom: 1px solid $hairline;
         vertical-align: middle;
         color: $text;
         font-weight: 600;
     }
-    .tbl-lines tbody tr:nth-child(even) td { background: $zebra; }
+    .tbl-lines tbody tr:nth-child(even) td {
+        background: $zebra;
+        -webkit-print-color-adjust: exact;
+    }
 
     .tbl-lines .c-seq  { width: 3%;  text-align: center; }
     .tbl-lines .c-code {
         width: 11%;
         text-align: center;
-        color: $muted;
-        font-size: .84em;
+        font-size: .95em;
     }
+    // Body cells only: on the header cell the shared head colour must win, so
+    // "ITEM CODE" looks like every other column title.
+    .tbl-lines tbody .c-code { color: $muted; }
     .tbl-lines .c-desc {
         width: 33%;
         text-align: left;
@@ -282,6 +353,7 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         text-align: left;
         padding: 5px 8px;
         border-bottom: 1px solid $hairline;
+        -webkit-print-color-adjust: exact;
     }
     .tbl-lines .row-note td {
         color: $muted;
@@ -292,6 +364,35 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         border-bottom: 1px solid $hairline;
     }
 
+    // ------------------------------------------ total quantity summary
+    // Compact row glued to the end of the lines table: same width, tinted
+    // background, hairline border, bold text, value right aligned. The
+    // negative margin cancels the lines table's bottom margin so the row
+    // stays attached to the table end (and never splits across pages).
+    .tbl-qty-sum {
+        width: 100%;
+        border-collapse: collapse;
+        border: 1px solid $hairline;
+        border-top: none;
+        background: $tint;
+        margin-top: -6px;
+        margin-bottom: 5px;
+        font-weight: 700;
+        page-break-inside: avoid;
+        -webkit-print-color-adjust: exact;
+    }
+    .tbl-qty-sum td {
+        padding: 2px 8px;
+        vertical-align: middle;
+    }
+    .qty-sum-lbl { color: $primary; }
+    .qty-sum-lbl .ar { font-family: $font-ar; }
+    .qty-sum-val {
+        text-align: right;
+        color: $text;
+        white-space: nowrap;
+    }
+
     // --------------------------------------------- bottom: QR | totals
     // Both cards are table cells of the same row, so they always share the
     // same height (no empty gap next to the taller one).
@@ -299,7 +400,7 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         width: 100%;
         border-collapse: separate;   // keeps the rounded card corners intact
         border-spacing: 0;
-        margin-bottom: 8px;
+        margin-bottom: 5px;
         page-break-inside: avoid;
     }
     .tbl-bottom > tbody > tr > td {
@@ -312,16 +413,17 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         width: 44%;
         background: $tint;
         border-radius: $radius;
-        padding: 6px 10px;
+        padding: 4px 8px;
         text-align: center;
+        -webkit-print-color-adjust: exact;
     }
     .qr-cap {
-        font-size: .7em;
+        font-size: .8em;
         font-weight: 800;
         letter-spacing: 1.1px;
         text-transform: uppercase;
-        color: $accent;
-        margin-bottom: 4px;
+        color: $primary;
+        margin-bottom: 3px;
     }
     // ~3.2cm so the ZATCA QR stays scannable
     .qr-img {
@@ -330,6 +432,7 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         display: block;
         margin: 0 auto;
         background: #fff;
+        -webkit-print-color-adjust: exact;   // keeps the quiet zone white on the tint
     }
 
     .totals-card {
@@ -337,24 +440,34 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         background: #fff;
         border: 1px solid $hairline;
         border-radius: $radius;
-        padding: 4px 6px;   // inset so the teal total row never touches the corners
+        padding: 3px 6px;   // inset so the highlighted total row never touches the corners
     }
+    // Vendor bill: the ZATCA QR cell is not rendered, so the totals card spans
+    // the whole width instead of leaving the left half of the row empty.
+    &.has-bill .totals-card { width: 100%; }
     .tbl-totals {
         width: 100%;
         border-collapse: collapse;
-        font-size: .9em;
+        font-size: .97em;
     }
     .tbl-totals td {
-        padding: 5px 10px;
+        padding: 4px 10px;
         border-bottom: 1px solid $hairline;
         vertical-align: middle;
     }
     .tbl-totals tr:last-child td { border-bottom: none; }
-    .tot-lbl { color: $muted; font-weight: 600; }
-    .tot-lbl .ar { font-family: $font-ar; }
+    // The whole totals card is bold - English and Arabic labels, the SAR column
+    // (header + values) and every amount - written once so all rows, including
+    // the down-payment ones, are covered automatically.
+    .totals-card td,
+    .totals-card th,
+    .totals-card span { font-weight: 700; }
+    // Row labels: English in muted gray, Arabic in the main text colour so
+    // both stay clearly readable at this size.
+    .tot-lbl { color: $muted; }
+    .tot-lbl .ar { color: $text; font-family: $font-ar; }
     .tot-val {
         text-align: right;
-        font-weight: 800;
         color: $text;
         white-space: nowrap;
     }
@@ -368,7 +481,6 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
     .tbl-totals .tot-local {
         text-align: right;
         font-size: .88em;
-        font-weight: 600;
         color: $muted;
         white-space: nowrap;
         padding-left: 4px;
@@ -377,8 +489,7 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
     }
     .tbl-totals .tot-local-discount { color: $danger; }
     .tbl-totals .tot-local-head td {
-        font-size: .74em;
-        font-weight: 800;
+        font-size: .8em;
         color: $muted;
         letter-spacing: .3px;
         padding-top: 2px;
@@ -389,8 +500,7 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
     // amounts themselves instead of being driven by the whole caption.
     .tbl-totals .tot-local-head .tot-local-head-cell {
         text-align: right;
-        font-size: .7em;
-        font-weight: 800;
+        font-size: .8em;
         color: $muted;
         letter-spacing: .3px;
         padding: 2px 6px 2px 4px;
@@ -403,21 +513,24 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         font-family: $font-ar;
         letter-spacing: 0;
     }
-    // the teal grand-total row keeps white text and drops the separator
-    .row-grand .tot-local { border-right: none; }
+    // The ONLY dark fill on the page: the final total row (the "Final Total
+    // after Down Payment" row shares this class). Teal rule on top, white bold
+    // text, and the SAR-amount cell on that row is white as well.
+    .row-grand .tot-local {
+        border-right: none;
+        color: #fff !important;
+    }
     .row-grand td {
         background: $primary;
         color: #fff !important;
         font-size: 1.12em;
-        font-weight: 800;
+        border-top: 3px solid $accent;
         border-bottom: none;
-        padding: 8px 10px;
+        padding: 6px 10px;
+        -webkit-print-color-adjust: exact;
     }
     .row-grand .tot-lbl,
     .row-grand .tot-lbl .ar { color: #fff; }
-    .row-payment td { font-size: .88em; }
-    .row-payment .tot-lbl { color: $muted; }
-    .row-payment .tot-val { color: $text; }
 
     // -------------------------------------------------------- footer cards
     .tbl-kv {
@@ -427,7 +540,7 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         line-height: 1.25;
     }
     .tbl-kv td {
-        padding: 2.5px 2px;
+        padding: 1.5px 2px;
         vertical-align: middle;
         border-top: 1px solid $hairline;
     }
@@ -451,6 +564,8 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         font-size: .92em;
         font-weight: 600;
         letter-spacing: .2px;
+        // the IBAN is printed unbroken (no spaces), so it must never wrap
+        white-space: nowrap;
     }
     // Full-width footer cell (Bank Details)
     .col-full { width: 100%; }
@@ -460,70 +575,69 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
     .tbl-kv-wide .i-val { width: 36%; }
     .tbl-kv-wide .i-val[colspan="3"] { width: 86%; }
 
-    // ------------------------------------------------ footer: policy card
-    .footer-card {
-        margin-bottom: 8px;
+    // ------------------------------------- Return & Exchange policy (last card)
+    // Full-width card under Bank Details, customer documents only. Everything
+    // is compact (0.85em, tight line-height, small paddings) so the extra
+    // block still fits on a single A4 page; page-break-inside keeps it whole.
+    .policy-card {
+        padding-top: 3px;
+        padding-bottom: 3px;
         page-break-inside: avoid;
     }
-    .policy-list {
-        list-style: none;
-        margin: 0;
-        padding: 0;
+    .policy-card .card-title {
+        padding-bottom: 3px;
+        margin-bottom: 1px;
     }
-    .policy-list li { margin-bottom: 4px; }
-    .policy-list li:last-child { margin-bottom: 0; }
-    .policy-en {
-        font-size: .83em;
-        line-height: 1.3;
-        font-weight: 600;
-        color: $text;
-        text-indent: -1em;   // hanging indent for the bullet
-        padding-left: 1em;
-    }
-    .policy-dot { color: $accent; }
-    .policy-ar {
-        font-size: .76em;
-        line-height: 1.35;
-        font-weight: 600;
-        color: $muted;
-        text-align: right;
+    // The Arabic half of the title: no letter-spacing (it would break the
+    // joined letterforms), no uppercase transform, own font stack.
+    .policy-card .card-title span {
         font-family: $font-ar;
+        text-transform: none;
+        letter-spacing: 0;
+        font-weight: 700;
+    }
+    .policy-item + .policy-item { margin-top: 2px; }
+    .policy-en {
+        font-size: .85em;
+        line-height: 1.2;
+        color: $text;
+        font-weight: 600;
+    }
+    .policy-ar {
+        font-size: .85em;
+        line-height: 1.25;
+        color: $muted;
+        font-family: $font-ar;
+        direction: rtl;
         margin-top: 1px;
     }
 
     // ------------------------------------------------- fit scale (spacing)
-    // The base font size comes from QWeb (font_pt); these only tighten the
-    // paddings/margins so a long invoice still fits on one page.
+    // The base font size comes from QWeb (font_pt); fit-a opens the layout up
+    // for a short invoice, fit-b..fit-d tighten the paddings/margins so a long
+    // invoice still fits on one page.
+    /* fit-a = short invoice (1-4 printed lines): the QWeb base font is up to
+       12.5pt here, so the rows get ~+30% more padding, the QR grows to 3.6cm,
+       the logo to 80px and the cards a little more room, so the bigger text
+       breathes instead of looking cramped. */
     &.fit-a {
-        .tbl-lines thead th { padding: 6px 4px; }
-        .tbl-lines tbody td { padding: 5px 5px; }
+        .tbl-header td { padding-bottom: 8px; }
+        .title-band { padding: 8px 12px; }
+        .tbl-lines thead th { padding: 6px 5px; }
+        .tbl-lines tbody td { padding: 5px 6px; }
+        .tbl-lines .row-section td { padding: 6px 8px; }
+        .tbl-lines .row-note td { padding: 5px 8px; }
         .tbl-detail td { padding: 3px 2px; }
         .tbl-kv td { padding: 3px 2px; }
         .tbl-totals td { padding: 5px 10px; }
-        .row-grand td { padding: 8px 10px; }
+        .row-grand td { padding: 7px 10px; }
+        .info-card { padding: 6px 10px; }
+        .qr-card { padding: 6px 10px; }
+        .qr-img { width: 3.6cm; height: 3.6cm; }
+        .co-logo { max-height: 80px; }
     }
 
     &.fit-c {
-        .tbl-header { margin-bottom: 6px; }
-        .title-band { padding: 6px 10px; margin-bottom: 7px; }
-        .tbl-cards,
-        .tbl-footer { margin-bottom: 7px; }
-        .info-card { padding: 5px 8px; }
-        .tbl-detail td { padding: 2px 2px; }
-        .tbl-kv td { padding: 2px 2px; }
-        .tbl-lines { margin-bottom: 7px; }
-        .tbl-lines thead th { padding: 4px 4px; }
-        .tbl-lines tbody td { padding: 3px 4px; }
-        .tbl-bottom { margin-bottom: 7px; }
-        .qr-card { padding: 6px 8px; }
-        .tbl-totals td { padding: 4px 10px; }
-        .row-grand td { padding: 6px 10px; }
-        .footer-card { margin-bottom: 6px; }
-        .policy-list li { margin-bottom: 3px; }
-        .co-logo { max-height: 55px; }
-    }
-
-    &.fit-d {
         .tbl-header { margin-bottom: 5px; }
         .title-band { padding: 5px 10px; margin-bottom: 6px; }
         .tbl-cards,
@@ -533,15 +647,29 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
         .tbl-kv td { padding: 1.5px 2px; }
         .tbl-lines { margin-bottom: 6px; }
         .tbl-lines thead th { padding: 3px 4px; }
-        .tbl-lines tbody td { padding: 2px 4px; line-height: 1.25; }
+        .tbl-lines tbody td { padding: 2px 4px; }
         .tbl-bottom { margin-bottom: 6px; }
         .qr-card { padding: 5px 7px; }
         .tbl-totals td { padding: 3px 10px; }
         .row-grand td { padding: 5px 10px; }
-        .footer-card { margin-bottom: 5px; }
-        .policy-list li { margin-bottom: 2px; }
-        .policy-en { line-height: 1.3; }
-        .policy-ar { line-height: 1.3; }
+        .co-logo { max-height: 55px; }
+    }
+
+    &.fit-d {
+        .tbl-header { margin-bottom: 4px; }
+        .title-band { padding: 4px 10px; margin-bottom: 5px; }
+        .tbl-cards,
+        .tbl-footer { margin-bottom: 5px; }
+        .info-card { padding: 3px 7px; }
+        .tbl-detail td { padding: 1px 2px; }
+        .tbl-kv td { padding: 1px 2px; }
+        .tbl-lines { margin-bottom: 6px; }
+        .tbl-lines thead th { padding: 2px 4px; }
+        .tbl-lines tbody td { padding: 1.5px 4px; line-height: 1.25; }
+        .tbl-bottom { margin-bottom: 5px; }
+        .qr-card { padding: 4px 7px; }
+        .tbl-totals td { padding: 2px 10px; }
+        .row-grand td { padding: 4px 10px; }
         .co-logo { max-height: 45px; }
     }
 
@@ -551,13 +679,12 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
        purpose: with the same specificity the last rule wins, and a down
        payment invoice often lands on fit-a/fit-b. */
     &.has-dp {
-        .tbl-totals { font-size: .85em; }
+        .tbl-totals { font-size: .92em; }
         .tbl-totals td { padding: 3px 8px; }
         .row-grand td { padding: 5px 8px; }
         .qr-card { padding: 4px 8px; }
-        .tbl-bottom { margin-bottom: 6px; }
-        .tbl-footer { margin-bottom: 6px; }
-        .footer-card { margin-bottom: 6px; }
+        .tbl-bottom { margin-bottom: 5px; }
+        .tbl-footer { margin-bottom: 5px; }
     }
 
     /* ---- foreign-currency invoice ---------------------------------------
@@ -566,12 +693,21 @@ $font-ar: 'Cairo', 'Tajawal', 'DejaVu Sans', Arial, sans-serif;
        A4 page. Declared after fit-a..fit-d and .has-dp: with the same
        specificity the last rule wins. */
     &.has-local {
-        .tbl-totals { font-size: .82em; }
+        .tbl-totals { font-size: .88em; }
         .tbl-totals td { padding-left: 4px; padding-right: 4px; }
         .tbl-totals .tot-local { padding-left: 4px; padding-right: 6px; }
         .tbl-totals .tot-local-head td { padding-top: 1px; padding-bottom: 1px; }
         .tbl-totals .tot-local-head-cell { padding-top: 1px; padding-bottom: 1px; }
     }
+
+    /* ---- Invoice Details card ------------------------------------------
+       This card opens with two more rows than before (document number and
+       document date), so its rows are one notch tighter than the neighbouring
+       Buyer card to keep a short invoice on a single A4 page. Declared after
+       fit-a..fit-d on purpose: with the same specificity the last rule wins,
+       so the tightening also holds where fit-a would otherwise open the rows
+       back up. */
+    .details-card .tbl-detail td { padding: 1px 2px; }
 }
 
 // ===========================================================================
